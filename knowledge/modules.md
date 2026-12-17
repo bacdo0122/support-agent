@@ -153,7 +153,7 @@ Nguồn: `SBCB2BBS-xxxx` = câu trả lời TS; `help.json:<topic>` = FAQ trong 
 - Loyalty → Shopify Flow + tag + CP, hoặc app loyalty. Chia tồn kho theo nhóm khách, pickup theo tag, sửa UI checkout: không hỗ trợ. (SBCB2BBS-5664, 5188, 4880, 5210)
 
 # Quote (BSS B2B Quotes / Customer Portal)
-Nguồn code: `/home/bss-group/BSS/b2b_quote` — admin v2 `cms/web/client`, admin v1 `cms/web/frontend`, API `api/src/script-v2`.
+Nguồn code: `/home/bss-group/BSS/b2b_quote/b2b-quote-monorepo` — admin v2 `apps/cms/web/client`, admin v1 `apps/cms/web/frontend`, API Go `apps/api/internal` (API Node cũ `api/src/script-v2` đã xoá).
 
 ## Chung
 - Quote v1 (module QO/BK/NT/VO/CA/R4Q/RO/SR, không phát triển thêm) và Quote v2 (Quotes / Quick order / Sales agents / Integrations). Gói v2: Starter / Growth / Business / Enterprise. (SBCB2BBS-5173; client/helper/plan.helper.js:48-85)
@@ -186,7 +186,7 @@ Nguồn code: `/home/bss-group/BSS/b2b_quote` — admin v2 `cms/web/client`, adm
 - Lock khoá được trang QO theo tag nhưng không lọc sản phẩm bên trong/không theo Location; ẩn widget/form Quote bằng Lock target Sections với selector `bcp-r4q-widget-main` / `bcp-r4q-form-wrapper`. (SBCB2BBS-4863, 3335)
 
 # Lock (BSS B2B Lock / Login to access pages)
-Nguồn code: `/home/bss-group/BSS/b2b_lock` — L = `b2b-login-access-management-cms/web/client/public/locales/en/locks.json`, H = `…/en/help.json`, D = `board/docs/`.
+Nguồn code: `/home/bss-group/BSS/b2b_lock/b2b-lock-monorepo` — L = `apps/cms/web/client/public/locales/en/locks.json`, H = `…/en/help.json`, D = `ai-team-docs/docs/` (trước đây `board/docs/`).
 
 ## Chung (Lock v2 "Locks")
 - Lock Target → Access & Message → Exclude Pages. Condition trong 1 rule = **AND**, giữa rule = **OR** (khác Solution). ≤10 rule/lock. (L:160-162; H:716)

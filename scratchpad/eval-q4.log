@@ -1,0 +1,14 @@
+Chấm mù 4 task (run 2026-12-04T04-42-53, văn phòng nhiều vai):
+  SBCB2BBS-6281 [team/question] Question (Mattermost): Regional wholesale pricing trên 3 native B2B catalogs, Shopify Basic  (cắt tại 2026-12-03T23:08:08.600Z)
+  SBCB2BBS-6254 [team/question] Question (Mattermost): Volume Pricing làm tròn theo line total hay từng unit với sản phẩm £0.01/unit  (cắt tại 2026-12-02T23:07:08.300Z)
+  SBCB2BBS-6186 [team/question] Question (Mattermost): 2 tag (Rank + Attribute), lấy discount cao nhất theo từng category  (cắt tại 2026-12-01T06:30:35.771Z)
+  SBCB2BBS-6180 [team/question] Question (Mattermost): Shipping Rate: giỏ có xe đạp chỉ áp rule xe đạp, bỏ rule phụ kiện  (cắt tại 2026-12-01T03:00:50.567Z)
+✓ SBCB2BBS-6281 sửa nhẹ 6/10 · nguyên nhân không áp dụng · xử lý một phần · $2.97 · 352s
+✓ SBCB2BBS-6254 ? ?/10 · nguyên nhân ? · xử lý ? · $3.56 · 374s
+✓ SBCB2BBS-6186 ? ?/10 · nguyên nhân ? · xử lý ? · $0.00 · 28s
+✓ SBCB2BBS-6180 ? ?/10 · nguyên nhân ? · xử lý ? · $0.00 · 31s
+
+Theo loại task:
+  question   n=1  duyệt được 0 · sửa nhẹ 1 · sai 0 · điểm TB 6 · sai mà tự tin cao 0
+  tất cả     n=1  duyệt được 0 · sửa nhẹ 1 · sai 0 · điểm TB 6 · sai mà tự tin cao 0
+Chi phí $6.53 · lỗi 3 · /home/bss-group/BSS/support-agent/data/eval/2026-12-04T04-42-53.json

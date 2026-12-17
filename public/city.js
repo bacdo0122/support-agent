@@ -24,6 +24,19 @@ const KINDS = {
 };
 const road = (axis, c0) => ROADS.find((r) => r.axis === axis && r.c0 === c0);
 
+// Traffic lights: every crossing runs one cycle; traffic along x has green while traffic along y has red, then
+// the other way round (with a yellow in between). Each crossing starts its cycle at a different moment.
+const CYCLE = 14;
+const ACCEL = 1.6; // tiles/s²
+const DECEL = 3.2;
+const crossOffset = (a, b) => (((a * 7 + b * 13) % CYCLE) + CYCLE) % CYCLE;
+// a: x of the crossing (the road along y), b: y of the crossing (the road along x); axis: the direction of travel
+export function signal(a, b, axis, t) {
+  const p = (((t + crossOffset(a, b)) % CYCLE) + CYCLE) % CYCLE;
+  if (axis === 'x') return p < 5 ? 'green' : p < 7 ? 'yellow' : 'red';
+  return p < 7 ? 'red' : p < 12 ? 'green' : 'yellow';
+}
+
 // road, lane (+1 near side going forward, -1 far side going back), kind, colour, speed (tiles/s), phase
 const TRAFFIC = [
   // in front and to the right of the office
@@ -285,11 +298,12 @@ export function createCity(k) {
     }, x, y);
   }
 
-  function trafficLight(x, y) {
+  // one light per direction at each crossing: it shows the same signal the cars on that road obey
+  function trafficLight(x, y, a, b, axis) {
     add(x + y, () => {
       box(x - 0.04, y - 0.04, 0.08, 0.08, 52, '#3d424a', { edge: false });
       box(x - 0.1, y - 0.1, 0.2, 0.2, 22, '#22252b', { z: 52 });
-      const phase = Math.floor((k.time() + (hash(`${x},${y}`) % 7)) / 4) % 3;
+      const phase = { red: 0, yellow: 1, green: 2 }[signal(a, b, axis, k.time())];
       ['#e74c3c', '#f1c40f', '#2ecc71'].forEach((col, i) => {
         const c = iso(x + 0.1, y + 0.1, 68 - i * 7);
         circle(c.x, c.y, 2.3, i === phase ? col : '#3b3f46');
@@ -390,8 +404,8 @@ export function createCity(k) {
     for (const [x, y] of [[21.55, 3.8], [21.55, 9.8], [4.6, 21.55], [13.6, 21.55], [25.45, 6], [25.45, 16], [30, 21.45], [8, 25.45], [16, 25.45], [6, -0.55], [-0.55, 6], [-0.55, 13]]) k.lamp(x, y);
     for (const a of CROSS) {
       for (const b of CROSS) {
-        trafficLight(a - 0.35, b - 0.35);
-        trafficLight(a + 3.35, b + 3.35);
+        trafficLight(a - 0.35, b - 0.35, a, b, 'x');
+        trafficLight(a + 3.35, b + 3.35, a, b, 'y');
       }
     }
   }
@@ -486,11 +500,73 @@ export function createCity(k) {
     ctx.globalAlpha = 1;
   }
 
-  function addMoving(list, t) {
+  // ---------- traffic: each vehicle keeps its place and speed, stops at red (and at yellow when it can), keeps
+  // its distance to the one in front, then speeds up again on green ----------
+  const cars = TRAFFIC.map((v) => ({ v, s: null, sp: v.speed }));
+  let lastT = null;
+  function drive(t) {
     const L = HI - LO;
-    for (const v of TRAFFIC) {
-      let s = LO + ((t * v.speed + v.off) % (L + 6)) - 3;
-      if (v.lane < 0) s = LO + HI - s;
+    if (lastT === null) {
+      for (const c of cars) {
+        c.s = LO + ((t * c.v.speed + c.v.off) % (L + 6)) - 3;
+        if (c.v.lane < 0) c.s = LO + HI - c.s;
+      }
+      lastT = t;
+      return;
+    }
+    const dt = Math.min(0.1, Math.max(0, t - lastT)); // a hidden tab does not teleport the cars
+    lastT = t;
+    if (!dt) return;
+    // who is in front of whom, per lane
+    const lanes = new Map();
+    for (const c of cars) {
+      const key = `${c.v.road.axis}${c.v.road.c0}${c.v.lane}`;
+      if (!lanes.has(key)) lanes.set(key, []);
+      lanes.get(key).push(c);
+    }
+    const leader = new Map();
+    for (const list of lanes.values()) {
+      const dir = list[0].v.lane > 0 ? 1 : -1;
+      list.sort((p, q) => dir * p.s - dir * q.s);
+      list.forEach((c, i) => leader.set(c, list[i + 1] ?? null));
+    }
+    for (const c of cars) {
+      const { v } = c;
+      const dir = v.lane > 0 ? 1 : -1;
+      const axis = v.road.axis;
+      const front = c.s + (dir * v.len) / 2;
+      let room = Infinity; // how far the front may still go
+      for (const cr of CROSS) {
+        const stop = dir > 0 ? cr - 0.3 : cr + 3.3;
+        const dist = (stop - front) * dir;
+        if (dist < -0.05 || dist > 9) continue; // already in / past the crossing, or far away
+        const [a, b] = axis === 'x' ? [cr, v.road.c0] : [v.road.c0, cr];
+        const light = signal(a, b, axis, t);
+        const canStop = dist >= (c.sp * c.sp) / (2 * DECEL) - 0.05;
+        if (light === 'red' || (light === 'yellow' && canStop)) room = Math.min(room, Math.max(0, dist));
+      }
+      const ahead = leader.get(c);
+      if (ahead && dir * ahead.s > dir * c.s) {
+        const gap = (dir * ahead.s - ahead.v.len / 2) - (dir * c.s + v.len / 2) - 0.45;
+        room = Math.min(room, Math.max(0, gap));
+      }
+      const allowed = room === Infinity ? Infinity : Math.sqrt(2 * DECEL * room);
+      const target = Math.min(v.speed, allowed);
+      c.sp = room < 0.02 ? 0 : target < c.sp ? target : Math.min(target, c.sp + ACCEL * dt);
+      c.s += dir * c.sp * dt;
+      // off the end: back in at the start of the road, behind the last vehicle of the lane
+      if ((dir > 0 && c.s > HI + 3) || (dir < 0 && c.s < LO - 3)) {
+        const lane = lanes.get(`${axis}${v.road.c0}${v.lane}`).filter((x) => x !== c);
+        const last = lane.length ? Math.min(...lane.map((x) => dir * x.s - x.v.len / 2)) : Infinity;
+        c.s = dir * Math.min(dir > 0 ? LO - 3 : -(HI + 3), last - v.len / 2 - 0.6);
+      }
+    }
+  }
+
+  function addMoving(list, t) {
+    drive(t);
+    for (const c of cars) {
+      const { v, s } = c;
       const fade = Math.max(0, Math.min(1, Math.min(s - LO - 0.5, HI - 0.5 - s) / 1.5));
       if (fade <= 0) continue;
       const laneC = v.lane > 0 ? v.road.c0 + 0.85 : v.road.c1 - 0.85;
@@ -513,5 +589,5 @@ export function createCity(k) {
     }
   }
 
-  return { drawGround, build, addMoving };
+  return { drawGround, build, addMoving, cars }; // cars: for tests
 }

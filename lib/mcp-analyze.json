@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "boss": {
+      "type": "http",
+      "url": "${BOSS_MCP_URL}",
+      "headers": { "Authorization": "Bearer ${BOSS_TOKEN}" }
+    },
+    "chrome-devtools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "chrome-devtools-mcp@latest", "--browserUrl", "http://127.0.0.1:9333"],
+      "env": {}
+    }
+  }
+}

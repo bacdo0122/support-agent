@@ -1,0 +1,10 @@
+Chấm mù 2 task (run 2026-12-04T06-21-33, văn phòng nhiều vai):
+  SBCB2BBS-6186 [team/question] Question (Mattermost): 2 tag (Rank + Attribute), lấy discount cao nhất theo từng category  (cắt tại 2026-12-01T06:30:35.771Z)
+  SBCB2BBS-6180 [team/question] Question (Mattermost): Shipping Rate: giỏ có xe đạp chỉ áp rule xe đạp, bỏ rule phụ kiện  (cắt tại 2026-12-01T03:00:50.567Z)
+✓ SBCB2BBS-6186 sửa nhẹ 8/10 · nguyên nhân không áp dụng · xử lý đúng · $3.16 · 305s
+✓ SBCB2BBS-6180 sai 4/10 · nguyên nhân sai · xử lý một phần · $3.08 · 355s
+
+Theo loại task:
+  question   n=2  duyệt được 0 · sửa nhẹ 1 · sai 1 · điểm TB 6 · sai mà tự tin cao 0
+  tất cả     n=2  duyệt được 0 · sửa nhẹ 1 · sai 1 · điểm TB 6 · sai mà tự tin cao 0
+Chi phí $6.23 · lỗi 0 · /home/bss-group/BSS/support-agent/data/eval/2026-12-04T06-21-33.json

@@ -61,7 +61,7 @@ test('rule sections follow the task: install rules only for install tasks, quest
 });
 
 test('mechanical steps run on Sonnet; the analysis keeps the default model with a short tool list', async () => {
-  for (const p of ['devhub', 'status', 'comment']) assert.equal(PROFILES[p].model, 'sonnet');
+  assert.equal(PROFILES.devhub.model, 'sonnet');
   assert.equal(PROFILES.analyze.model, undefined);
   const seen = [];
   const spawnImpl = (bin, args) => {

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "boss": {
+      "type": "http",
+      "url": "${BOSS_MCP_URL}",
+      "headers": { "Authorization": "Bearer ${BOSS_TOKEN}" }
+    }
+  }
+}

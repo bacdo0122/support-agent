@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // PreToolUse hook for a blind evaluation run: refuses any tool call that could show the answer of the task being
 // evaluated (the task itself, its Crisp chat, the shop's DevHub, the app's own case files and logs).
-// EVAL_BLOCK = comma-separated strings (task key, task id, Crisp session, shop domain) that must not appear in a call.
+// EVAL_BLOCK = comma-separated strings (task key, task id, Crisp session, the shop: <h>.myshopify.com, /store/<h>, its own domain)
 
 let raw = '';
 process.stdin.on('data', (c) => (raw += c)).on('end', () => {
@@ -19,7 +19,8 @@ process.stdin.on('data', (c) => (raw += c)).on('end', () => {
   else if (/__(read_task_history|read_customer_tasks)$/.test(tool) && block.some((b) => input.includes(b))) reason = 'lịch sử của chính task';
   else {
     const scrubbed = input.replace(/[^"\s]*boss-autofix-logs\/(sentry|store|img|eval)\/[^"\s]*/g, '');
-    const hit = block.find((b) => scrubbed.includes(b)) ?? FILES.find((f) => input.includes(f));
+    const low = scrubbed.toLowerCase();
+    const hit = block.find((b) => low.includes(b.toLowerCase())) ?? FILES.find((f) => input.includes(f));
     if (hit) reason = `chạm vào dữ liệu có đáp án (${hit})`;
   }
   if (reason) {

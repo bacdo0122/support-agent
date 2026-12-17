@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { commentHtml, createPipeline, probeLockStore } from '../lib/pipeline.mjs';
-import { appendBlock, createClaudeRunner, devhubBlock, extractJson, PROFILES } from '../lib/claude.mjs';
+import { ANALYZE_MCP_CONFIG, appendBlock, BOSS_MCP_CONFIG, createClaudeRunner, devhubBlock, extractJson, PROFILES } from '../lib/claude.mjs';
 import { newTodo } from '../lib/poller.mjs';
 
 const task = { key: 'SBCB2BBS-1', title: 'Giá không ẩn', app: 'Lock', priority: 'Urgent', due: '', reporter: 'CS' };
@@ -62,11 +62,11 @@ test('nothing runs until you approve; analysis lands in review with the comment 
   p.approve(task.key);
   await settle();
   const it = p.get(task.key);
-  assert.equal(it.bossStatus.state, 'moved');
+  assert.equal(it.bossStatus, null, 'the BOSS status is not touched');
   assert.equal(it.state, 'review');
   assert.equal(calls[0].prompt, '/analyze-boss-task SBCB2BBS-1');
   assert.equal(calls[0].profile, 'analyze');
-  assert.equal(it.comment.text, 'Root Cause: x');
+  assert.match(it.comment.text, /^Root Cause: x\n/);
   assert.equal(it.devhub.state, 'proposed');
   assert.equal(it.report, '## Báo cáo\nnội dung');
   await new Promise((r) => setTimeout(r, 20));
@@ -108,32 +108,22 @@ test('the approved comment text is posted as HTML with the app token', async () 
   assert.equal(p.get(task.key).comment.state, 'posted');
 });
 
-test('without comment rights the same HTML goes through Claude; DevHub resumes the analysis session', async () => {
+test('without comment rights on the token the comment fails (no other way); DevHub needs a store domain', async () => {
   const calls = [];
-  const runner = {
-    run: async (o) => {
-      calls.push(o);
-      if (o.profile === 'analyze') return { text: reply({ comment: 'c', devhub: { code: 'run()', purpose: 'p' } }), sessionId: 'sid' };
-      if (o.profile === 'status') return { text: reply({ ok: true, from: 'Todo', moved: true }) };
-      if (o.profile === 'comment') return { text: reply({ ok: true, webUrl: 'w' }) };
-      return { text: reply({ status: 'written', detail: 'ok', block: '// x' }) };
-    },
-  };
-  const client = { callTool: async () => { throw new Error('Tool not permitted by this token'); } };
+  const runner = { run: async (o) => (calls.push(o), { text: reply({ comment: 'c', devhub: { code: 'run()', purpose: 'p' } }), sessionId: 'sid' }) };
+  const client = statusClient('Todo', { add_task_comment: () => { throw new Error('Tool not permitted by this token'); } });
   const { p } = await setup(runner, client);
   p.offer(task);
   p.approve(task.key);
   await settle();
-  assert.deepEqual([calls[0].profile, p.get(task.key).bossStatus.via], ['status', 'claude']);
-  calls.shift();
   await p.approveComment(task.key, 'Root Cause: a').done;
   const c = p.get(task.key).comment;
-  assert.equal(c.state, 'posted');
-  assert.equal(c.via, 'claude');
-  assert.ok(calls[1].prompt.includes('<p><strong>Root Cause:</strong> a</p>'));
+  assert.equal(c.state, 'failed');
+  assert.match(c.error, /not permitted/);
+  assert.deepEqual(calls.map((x) => x.profile), ['analyze'], 'no Claude run to post it');
   await p.approveDevhub(task.key, 'edited()').done;
   // the analysis gave no store domain: nothing is written
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 1);
   assert.equal(p.get(task.key).devhub.state, 'skipped');
   assert.match(p.get(task.key).devhub.detail, /domain/);
 });
@@ -143,7 +133,12 @@ test('work interrupted by a restart is not reported as finished', async () => {
   const { p, dir } = await setup(runner);
   p.offer(task);
   p.approve(task.key);
-  await new Promise((r) => setTimeout(r, 20));
+  // wait until the running state is on disk (a fixed 20 ms is too short when the whole suite runs at once)
+  for (let i = 0; i < 200; i++) {
+    const saved = await readFile(join(dir, 'p.json'), 'utf8').catch(() => '');
+    if (/"state":\s*"(analyzing|queued)"/.test(saved)) break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
   const again = createPipeline({ loadTask: async () => null, statePath: join(dir, 'p.json'), bus: bus(), runner });
   await again.load();
   assert.equal(again.get(task.key).state, 'failed');
@@ -151,12 +146,12 @@ test('work interrupted by a restart is not reported as finished', async () => {
 
 test('the analysis profile cannot comment, write DevHub or edit files', () => {
   const { allowed, denied } = PROFILES.analyze;
-  for (const t of ['mcp__claude_ai_BOSS-SBC__add_task_comment', 'mcp__claude_ai_BOSS-SBC__devhub_write', 'Edit', 'Write']) {
+  for (const t of ['mcp__boss__add_task_comment', 'mcp__boss__devhub_write', 'Edit', 'Write']) {
     assert.ok(!allowed.includes(t), t);
     assert.ok(denied.includes(t), t);
   }
-  assert.deepEqual(PROFILES.devhub.allowed, ['ToolSearch', 'mcp__claude_ai_BOSS-SBC__devhub_read', 'mcp__claude_ai_BOSS-SBC__devhub_write']);
-  for (const t of ['Bash', 'Edit', 'mcp__chrome-devtools', 'mcp__claude_ai_BOSS-SBC__add_task_comment']) assert.ok(PROFILES.devhub.denied.includes(t), t);
+  assert.deepEqual(PROFILES.devhub.allowed, ['ToolSearch', 'mcp__boss__devhub_read', 'mcp__boss__devhub_write']);
+  for (const t of ['Bash', 'Edit', 'mcp__chrome-devtools', 'mcp__boss__add_task_comment']) assert.ok(PROFILES.devhub.denied.includes(t), t);
 });
 
 test('claude runner passes the whitelist and reads the json result', async () => {
@@ -174,64 +169,65 @@ test('claude runner passes the whitelist and reads the json result', async () =>
     return child;
   };
   const r = await createClaudeRunner({ cwd: '/x', spawnImpl }).run({ prompt: 'p', profile: 'analyze', appendSystem: 'rules' });
-  assert.deepEqual(r, { text: 'hi', sessionId: 's1', costUsd: 0.5, denials: [] });
+  assert.deepEqual(r, { text: 'hi', sessionId: 's1', costUsd: 0.5, denials: [], subagents: [] });
   assert.equal(seen.args[0], '-p');
   assert.equal(seen.args[seen.args.indexOf('--permission-mode') + 1], 'auto');
   assert.ok(seen.args.includes('--append-system-prompt'));
   assert.equal(seen.opts.env.CLAUDECODE, undefined);
 });
 
-test('approving moves the task Todo → In Progress before /analyze-boss-task runs', async () => {
-  const order = [];
+test('approving runs /analyze-boss-task and leaves the BOSS status in Todo', async () => {
   const client = statusClient('Todo');
-  const orig = client.callTool.bind(client);
-  client.callTool = async (n, a) => (order.push(n), orig(n, a));
-  const runner = { run: async (o) => (order.push(o.profile), { text: reply({ comment: '' }) }) };
+  const runs = [];
+  const runner = { run: async (o) => (runs.push(o.profile), { text: reply({ comment: '' }) }) };
   const { p } = await setup(runner, client);
   p.offer(task);
   await tick();
-  assert.deepEqual(order, [], 'nothing happens before approval');
+  assert.deepEqual(runs, [], 'nothing happens before approval');
   p.approve(task.key);
   await settle();
-  assert.deepEqual(order, ['read_task', 'update_task', 'analyze']);
-  assert.deepEqual(client.calls[1], ['update_task', { task: 'SBCB2BBS-1', status: 'In Progress' }]);
+  assert.deepEqual(runs, ['analyze']);
+  assert.deepEqual(client.calls, [], 'no read_task / update_task');
+  assert.deepEqual([p.get(task.key).bossStatus, p.get(task.key).state], [null, 'review']);
 });
 
-test('a status someone else already changed is left alone', async () => {
-  const client = statusClient('Research');
-  const runner = { run: async () => ({ text: reply({ comment: '' }) }) };
-  const { p } = await setup(runner, client);
-  p.offer(task);
-  p.approve(task.key);
-  await settle();
-  assert.ok(!client.calls.some(([n]) => n === 'update_task'));
-  assert.deepEqual([p.get(task.key).bossStatus.state, p.get(task.key).state], ['kept', 'review']);
-});
-
-test('when the status cannot be changed the analysis does not run; retry tries again', async () => {
-  let ok = false;
-  const runs = [];
-  const client = { callTool: async (n) => { if (n === 'read_task') return { status: 'Todo' }; if (!ok) throw new Error('Tool not permitted'); return {}; } };
-  const runner = { run: async (o) => (runs.push(o.profile), o.profile === 'status' ? { text: reply({ ok: false, error: 'no' }) } : { text: reply({ comment: '' }) }) };
-  const { p } = await setup(runner, client);
-  p.offer(task);
-  p.approve(task.key);
-  await settle();
-  const it = p.get(task.key);
-  assert.equal(it.state, 'failed');
-  assert.match(it.error, /In Progress/);
-  assert.deepEqual(runs, ['status']);
-  ok = true;
-  p.approve(task.key);
-  await settle();
-  assert.deepEqual([it.bossStatus.state, it.state], ['moved', 'review']);
-});
-
-test('the status profile can only read the task and update it', () => {
-  const { allowed, denied } = PROFILES.status;
-  assert.deepEqual(allowed, ['ToolSearch', 'mcp__claude_ai_BOSS-SBC__read_task', 'mcp__claude_ai_BOSS-SBC__update_task']);
-  assert.ok(!denied.includes('mcp__claude_ai_BOSS-SBC__update_task'));
-  assert.ok(PROFILES.analyze.denied.includes('mcp__claude_ai_BOSS-SBC__update_task'));
+test('every Claude run uses BOSS through the app token (lib/boss-mcp.json), never the claude.ai connector', async () => {
+  const seen = [];
+  const spawnImpl = (bin, args, opts) => {
+    seen.push({ args, env: opts.env });
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setImmediate(() => { child.stdout.emit('data', JSON.stringify({ result: 'ok', is_error: false })); child.emit('close', 0); });
+    return child;
+  };
+  const runner = createClaudeRunner({ cwd: '/x', spawnImpl });
+  for (const profile of ['analyze', 'devhub', 'lesson']) await runner.run({ prompt: 'p', profile });
+  const cfg = JSON.parse(await readFile(BOSS_MCP_CONFIG, 'utf8'));
+  assert.deepEqual(cfg.mcpServers.boss.headers, { Authorization: 'Bearer ${BOSS_TOKEN}' }, 'the token is not in the file');
+  const profiles = ['analyze', 'devhub', 'lesson'];
+  for (const [i, { args, env }] of seen.entries()) {
+    const analyze = profiles[i] === 'analyze';
+    // lean context: only the named servers; the analysis also gets chrome-devtools (same boss entry), tool-less runs no skills
+    assert.equal(args[args.indexOf('--mcp-config') + 1], analyze ? ANALYZE_MCP_CONFIG : BOSS_MCP_CONFIG);
+    assert.ok(args.includes('--strict-mcp-config'));
+    assert.equal(args.includes('--disable-slash-commands'), !analyze);
+    assert.ok(env.BOSS_MCP_URL);
+    assert.ok(args.slice(args.indexOf('--disallowedTools')).includes('mcp__claude_ai_BOSS-SBC'));
+  }
+  const acfg = JSON.parse(await readFile(ANALYZE_MCP_CONFIG, 'utf8'));
+  assert.deepEqual(acfg.mcpServers.boss, cfg.mcpServers.boss);
+  assert.equal(acfg.mcpServers['chrome-devtools'].args.at(-1), 'http://127.0.0.1:9333');
+  process.env.LEAN_CONTEXT = '0';
+  try {
+    seen.length = 0;
+    await runner.run({ prompt: 'p', profile: 'lesson' });
+    assert.ok(!seen[0].args.includes('--strict-mcp-config') && !seen[0].args.includes('--disable-slash-commands'));
+    assert.equal(seen[0].args[seen[0].args.indexOf('--mcp-config') + 1], BOSS_MCP_CONFIG);
+  } finally { delete process.env.LEAN_CONTEXT; }
+  assert.deepEqual(PROFILES.devhub.allowed, ['ToolSearch', 'mcp__boss__devhub_read', 'mcp__boss__devhub_write']);
+  assert.ok(PROFILES.analyze.denied.includes('mcp__boss__update_task'));
 });
 
 test('with autoAnalyze a new task is analyzed without approval and its BOSS status is left alone', async () => {
@@ -250,7 +246,7 @@ test('with autoAnalyze a new task is analyzed without approval and its BOSS stat
   assert.equal(p.get(task.key).comment.state, 'draft', 'the comment still waits for you');
 });
 
-test('with autoAnalyze a failed task you approve again does move to In Progress', async () => {
+test('with autoAnalyze a failed task you approve again runs again, still without a status change', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pipe-'));
   const client = statusClient('Todo');
   let fail = true;
@@ -259,11 +255,10 @@ test('with autoAnalyze a failed task you approve again does move to In Progress'
   p.offer(task);
   await settle();
   assert.equal(p.get(task.key).state, 'failed');
-  assert.deepEqual(client.calls, []);
   p.approve(task.key);
   await settle();
-  assert.deepEqual(client.calls.map(([n]) => n), ['read_task', 'update_task']);
-  assert.deepEqual([p.get(task.key).bossStatus.state, p.get(task.key).state], ['moved', 'review']);
+  assert.deepEqual(client.calls, []);
+  assert.equal(p.get(task.key).state, 'review');
 });
 
 test('chat on a review card resumes the analysis session and updates the drafts when the conclusion changes', async () => {
@@ -284,11 +279,11 @@ test('chat on a review card resumes the analysis session and updates the drafts 
   const it = p.get(task.key);
   assert.deepEqual([calls[1].prompt, calls[1].resume, calls[1].profile], ['Chắc chưa?', 'S1', 'analyze']);
   assert.match(calls[1].appendSystem, /KHÔNG thêm khối json/);
-  assert.deepEqual([it.analysis.rootCause, it.comment.text, it.chat.at(-1).updated], ['r1', 'c1', []]);
+  assert.deepEqual([it.analysis.rootCause, it.comment.text.split('\n')[0], it.chat.at(-1).updated], ['r1', 'Root Cause: c1', []]);
   const { done } = p.ask(task.key, 'Xem lại bước 2');
   assert.throws(() => p.ask(task.key, 'nữa'), /đang trả lời/);
   await done;
-  assert.deepEqual([it.analysis.rootCause, it.analysis.solution, it.comment.text, it.asking], ['r2', 'b', 'c2', false]);
+  assert.deepEqual([it.analysis.rootCause, it.analysis.solution, it.comment.text.split('\n')[0], it.asking], ['r2', 'b', 'Root Cause: c2', false]);
   assert.deepEqual(it.chat.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
   assert.deepEqual(it.chat.at(-1).updated, ['rootCause', 'solution', 'comment']);
   assert.match(it.chat.at(-1).text, /^Sai ở bước 2\.\n## Báo cáo/);
@@ -321,7 +316,8 @@ test('the per-task log folders exist before the read-only analysis starts', asyn
   const p = createPipeline({ loadTask: async () => null, statePath: join(dir, 'p.json'), bus: bus(), runner, client: statusClient('Todo'), logsDir: join(dir, 'logs') });
   p.offer(task);
   p.approve(task.key);
-  await settle();
+  // wait for the run itself (a fixed 10 ms is too short when the whole suite runs at once)
+  for (let i = 0; i < 200 && seen === null; i++) await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(seen, [true, true, true]);
 });
 
@@ -356,11 +352,13 @@ const devhubCase = async ({ app = 'Lock', store = 'shop-a.myshopify.com', probe 
   return { p, calls };
 };
 
-test('approving the solution also appends the proposed code to DevHub', async () => {
+test('the comment never writes DevHub; the old commented write is its own call', async () => {
   const { p, calls } = await devhubCase({});
   await p.approveComment(task.key, 'Root Cause: x', 'edited();').done;
   const it = p.get(task.key);
   assert.equal(it.comment.state, 'posted');
+  assert.ok(!calls.some((c) => c.profile === 'devhub') && !['running', 'written'].includes(it.devhub?.state), 'posting the comment wrote nothing to DevHub');
+  await p.approveDevhub(task.key, 'edited();').done;
   const d = calls.find((c) => c.profile === 'devhub');
   assert.ok(d && !d.resume);
   assert.ok(d.prompt.includes('app_handle="bss-b2b-lock"') && d.prompt.includes('domain="shop-a.myshopify.com"'));
@@ -378,7 +376,7 @@ test('DevHub is not written for an app not enabled, a legacy Lock shop, or an un
     [{ store: 'shop.com' }, /domain/],
   ]) {
     const { p, calls } = await devhubCase(opts);
-    await p.approveComment(task.key, 'Root Cause: x').done;
+    await p.approveDevhub(task.key).done;
     assert.equal(p.get(task.key).devhub.state, 'skipped');
     assert.match(p.get(task.key).devhub.detail, re);
     assert.ok(!calls.some((c) => c.profile === 'devhub'));
@@ -432,6 +430,24 @@ test('a proposed fix is tried on the storefront right after the analysis, on the
   assert.throws(() => p.tryFix(task.key, { path: 'https://evil.com/x' }), /bắt đầu bằng \//);
   assert.throws(() => p.tryFix(task.key, { path: '//evil.com/x' }), /bắt đầu bằng \//);
   assert.throws(() => p.enableDevhub(task.key), /chưa được thêm/);
+});
+
+test('proof pictures: the theme the code is written for (preview_theme_id), the element to show, a caption', async () => {
+  const { p, trials } = await liveCase();
+  await settle();
+  p.tryFix(task.key, { themeId: '139296637136', shot: '.price' });
+  await settle();
+  assert.equal(trials[1].url, 'https://shop-a.myshopify.com/products/x?preview_theme_id=139296637136');
+  assert.equal(trials[1].shot, '.price');
+  assert.match(trials[1].caption, /SBCB2BBS-\d+ · \/products\/x · theme 139296637136/);
+  // the trial result carries whether the pictures prove anything (the fake trial has no proof → not proven)
+  assert.equal(p.get(task.key).trial.proof.ok, false);
+  // a theme id the code itself checks is used when the test does not name one
+  p.get(task.key).analysis.devhub.code = 'if (Shopify.theme.id !== 123456789) return;\nfix();';
+  p.get(task.key).analysis.devhub.test.themeId = null;
+  p.tryFix(task.key, {});
+  await settle();
+  assert.match(trials[2].url, /\?preview_theme_id=123456789$/);
 });
 
 test('enable needs a passed trial of the exact code in DevHub, then checks the live store', async () => {
@@ -524,7 +540,7 @@ test('question tasks are re-checked by an independent session before review; cor
   assert.ok(calls[1].prompt.includes('"answer": "Không"'), 'the draft answers are given to check');
   assert.deepEqual([it.verify.state, it.verify.confirmed, it.verify.corrected, it.verify.unsure], ['done', 1, 1, 0]);
   assert.equal(it.analysis.questions[1].answer, 'Được, chọn collection trong rule.');
-  assert.match(it.comment.text, /^Tóm tắt: hỏi ẩn giá/);
+  assert.match(it.comment.text, /^Root Cause: hỏi ẩn giá\nSolution:\n- Câu hỏi 1: .*\n- Trả lời: Được\nResult: Nhờ CS doublecheck lại trước khi gửi khách giúp mình nhé\.\nTechnical Details: Không có thêm\.$/, 'old labels put under the template');
   assert.equal(it.costUsd, 1.4);
 });
 
@@ -541,7 +557,9 @@ test('a failed check keeps the drafted answers and says so; tasks without questi
   p.approve(task.key);
   await settle();
   const it = p.get(task.key);
-  assert.deepEqual([it.state, it.verify.state, it.comment.text], ['review', 'failed', 'bản đầu']);
+  assert.deepEqual([it.state, it.verify.state], ['review', 'failed']);
+  assert.match(it.comment.text, /^Root Cause: bản đầu\n/, 'drafted text kept, put under the 4 sections');
+  assert.equal(it.analysis.commentFit, 'auto');
   assert.equal(n, 2);
 });
 
@@ -599,4 +617,159 @@ test('claude runner in stream mode reports each tool call live and still reads t
   assert.equal(r.sessionId, 's2');
   assert.equal(r.costUsd, 0.7);
   assert.equal(r.denials.length, 1);
+});
+
+test('a storefront password the specialist lacked: you give it, the same session checks again, the card never keeps it', async () => {
+  const calls = [];
+  const access = { kind: 'storefront-password', store: 'shop-a.myshopify.com', url: '/products/x', why: 'xem giá B2B' };
+  const answers = [
+    { text: reply({ summary: 'S', comment: 'Root Cause: x', needsAccess: access }), sessionId: 'sid', costUsd: 1 },
+    { text: `Đã mở bằng pa55 và thấy giá đúng.\n\n\`\`\`json\n${JSON.stringify({ summary: 'S2', comment: 'Root Cause: y', needsAccess: null })}\n\`\`\``, sessionId: 'sid', costUsd: 0.5, denials: [{ tool: 'chrome:fill', input: '{"value":"pa55"}' }] },
+  ];
+  const runner = { run: async (o) => (calls.push(o), answers.shift()) };
+  const { p, dir } = await setup(runner);
+  p.offer(task);
+  p.approve(task.key);
+  await settle();
+  const it = p.get(task.key);
+  assert.deepEqual(it.escalations.map((e) => e.kind), ['needs-access']);
+  assert.match(it.escalations[0].text, /shop-a\.myshopify\.com storefront có password: xem giá B2B/);
+  await p.unlock(task.key, { password: ' pa55 ' }).done;
+  const again = calls[1];
+  assert.equal(again.resume, 'sid');
+  assert.equal(again.profile, 'analyze');
+  assert.match(again.prompt, /password storefront của shop-a\.myshopify\.com: "pa55"/);
+  assert.deepEqual(it.escalations, [], 'checked: nothing left for you');
+  assert.equal(it.analysis.summary, 'S2');
+  await new Promise((r) => setTimeout(r, 20));
+  const saved = await readFile(join(dir, 'p.json'), 'utf8');
+  assert.ok(!saved.includes('pa55'), 'password not in the saved state');
+  assert.ok(saved.includes('•••'));
+  assert.throws(() => p.unlock(task.key), /không cần mở khoá/);
+});
+
+test('analysis runs work the storefront like the CLI; the guard hook (app mode) keeps admin read only', () => {
+  const { allowed, denied, env } = PROFILES.analyze;
+  assert.equal(env.BOSS_GUARD_APP, '1');
+  for (const t of ['click', 'fill', 'fill_form', 'type_text', 'press_key', 'evaluate_script', 'handle_dialog']) assert.ok(allowed.includes(`mcp__chrome-devtools__${t}`), t);
+  for (const t of ['upload_file', 'drag']) assert.ok(denied.includes(`mcp__chrome-devtools__${t}`), t);
+  assert.ok(denied.includes('mcp__claude-in-chrome'), 'claude-in-chrome is not covered by the hook');
+});
+
+test('the card lists the step screenshots the specialist saved in the task store folder', async () => {
+  const { mkdir: mk, writeFile: wf } = await import('node:fs/promises');
+  const logs = await mkdtemp(join(tmpdir(), 'logs-'));
+  await mk(join(logs, 'store', task.key), { recursive: true });
+  for (const n of ['step-02-sau-khi-add.png', 'step-01-trang-san-pham.png', 'trial-before.png', 'notes.txt']) await wf(join(logs, 'store', task.key, n), 'x');
+  const dir = await mkdtemp(join(tmpdir(), 'pipe-'));
+  const runner = { run: async () => ({ text: reply({ comment: 'c' }), sessionId: 'sid' }) };
+  const p = createPipeline({ loadTask: async () => null, statePath: join(dir, 'p.json'), bus: bus(), runner, client: statusClient(), logsDir: logs });
+  await p.load();
+  p.offer(task);
+  p.approve(task.key);
+  await settle();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(p.get(task.key).storeShots, ['step-01-trang-san-pham.png', 'step-02-sau-khi-add.png']);
+});
+
+test('the comment goes out with the ticked evidence: uploaded first, then attached; a failed upload posts nothing', async () => {
+  const { mkdir: mk, writeFile: wf } = await import('node:fs/promises');
+  const logs = await mkdtemp(join(tmpdir(), 'logs-'));
+  const shots = join(logs, 'store', task.key);
+  await mk(shots, { recursive: true });
+  for (const n of ['step-01-a.png', 'step-02-b.png', 'trial-before.png']) await wf(join(shots, n), 'png');
+  const calls = [];
+  let fail = false;
+  const client = statusClient('Todo', {
+    request_task_attachment_upload: (a) => ({ attachmentId: `id-${a.file_name}`, uploadUrl: `https://u/${a.file_name}`, method: 'PUT', headers: { 'X-Upload-Token': 't' } }),
+    add_task_comment: (a) => (calls.push(a), { webUrl: 'w' }),
+  });
+  const puts = [];
+  const uploadFetch = async (url, o) => (puts.push([url, o.method, o.headers['X-Upload-Token'], o.body.length]), { ok: !fail, status: fail ? 500 : 200 });
+  let gif = null;
+  const makeGif = async (dir, steps) => { gif = steps; await wf(join(dir, 'steps.gif'), 'gif'); };
+  const dir = await mkdtemp(join(tmpdir(), 'pipe-'));
+  const runner = { run: async () => ({ text: reply({ comment: 'c' }), sessionId: 'sid' }) };
+  const p = createPipeline({ loadTask: async () => null, statePath: join(dir, 'p.json'), bus: bus(), runner, client, logsDir: logs, makeGif, uploadFetch });
+  await p.load();
+  p.offer(task);
+  p.approve(task.key);
+  for (let i = 0; i < 200 && p.get(task.key).state !== 'review'; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.throws(() => p.approveComment(task.key, 'Root Cause: a', undefined, Array(11).fill(0).map((_, i) => `step-${String(i).padStart(2, '0')}.png`)), /Tối đa 10/);
+  await p.approveComment(task.key, 'Root Cause: a', undefined, ['steps.gif', 'trial-before.png', '../../etc/passwd', 'x.js']).done;
+  assert.deepEqual(gif, ['step-01-a.png', 'step-02-b.png']);
+  assert.deepEqual(puts.map((x) => x[0]), ['https://u/steps.gif', 'https://u/trial-before.png']);
+  assert.equal(puts[0][2], 't');
+  assert.deepEqual(calls[0].attachments, ['id-steps.gif', 'id-trial-before.png']);
+  assert.match(calls[0].content, /Đính kèm: GIF các bước tái hiện trên store; Trước khi sửa/);
+  assert.deepEqual(p.get(task.key).comment.attach, ['steps.gif', 'trial-before.png'], 'only real evidence names are kept');
+  // a failed upload: no comment at all
+  p.get(task.key).comment = { state: 'draft', text: 'c' };
+  fail = true;
+  await p.approveComment(task.key, 'Root Cause: b', undefined, ['trial-before.png']).done;
+  assert.equal(calls.length, 1, 'nothing posted');
+  assert.equal(p.get(task.key).comment.state, 'failed');
+  assert.match(p.get(task.key).comment.error, /lỗi 500/);
+});
+
+test('tự phân tích: one task at a time, most urgent first, and none past the daily budget until you approve it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pipe-'));
+  const order = [];
+  const runner = { run: async (o) => (order.push(o.prompt), { text: reply({ summary: 's', comment: 'Root Cause: a\nSolution: b\nResult: d\nTechnical Details: c' }), costUsd: 3 }) };
+  const p = createPipeline({ loadTask: async () => null, statePath: join(dir, 'p.json'), bus: bus(), runner, client: null, autoAnalyze: true, dailyBudgetUsd: 5 });
+  p.offer({ ...task, key: 'K-1', priority: 'Low' });
+  p.offer({ ...task, key: 'K-2', priority: 'Medium' });
+  p.offer({ ...task, key: 'K-3', priority: 'Urgent' });
+  for (let i = 0; i < 10; i++) await settle();
+  assert.deepEqual(order, ['/analyze-boss-task K-1', '/analyze-boss-task K-3'], 'the first starts at once; then the most urgent');
+  assert.equal(p.budget().spentUsd, 6);
+  const waiting = p.get('K-2');
+  assert.equal(waiting.state, 'pending', 'past $5: waits');
+  assert.match(waiting.note, /hết \$5/);
+  // a raised limit (or a new day) lets it start; your approval always does
+  p.setDailyBudget(10);
+  for (let i = 0; i < 10; i++) await settle();
+  assert.equal(order.at(-1), '/analyze-boss-task K-2');
+  assert.equal(p.get('K-2').note, null);
+});
+
+test('reanalyze: a fresh run with the earlier result kept to compare; no status change, no reopen', async () => {
+  const client = statusClient('Todo');
+  let n = 0;
+  const runner = { run: async () => ({ text: reply({ comment: `Root Cause: v${++n}` }), costUsd: 1 }) };
+  const { p } = await setup(runner, client);
+  p.offer(task);
+  p.approve(task.key);
+  await settle();
+  assert.match(p.get(task.key).analysis.comment, /v1/);
+  assert.throws(() => p.reanalyze('NOPE-1'), /Không có task/);
+  p.reanalyze(task.key);
+  await settle();
+  const it = p.get(task.key);
+  assert.equal(it.state, 'review');
+  assert.match(it.analysis.comment, /v2/);
+  assert.match(it.previous[0].comment, /v1/);
+  assert.deepEqual(client.calls, []);
+});
+
+test('a prompt too long for one command-line argument goes through stdin', async () => {
+  const seen = [];
+  const spawnImpl = (bin, args, opts) => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    let input = '';
+    child.stdin = opts.stdio[0] === 'pipe' ? { end: (s) => (input = s) } : null;
+    seen.push({ args, get input() { return input; } });
+    setImmediate(() => { child.stdout.emit('data', JSON.stringify({ result: 'ok', is_error: false })); child.emit('close', 0); });
+    return child;
+  };
+  const runner = createClaudeRunner({ cwd: '/x', spawnImpl });
+  await runner.run({ prompt: 'ngắn', profile: 'lesson' });
+  const big = 'giá '.repeat(30000);
+  await runner.run({ prompt: big, profile: 'lesson' });
+  assert.equal(seen[0].args[1], 'ngắn');
+  assert.ok(!seen[1].args.includes(big));
+  assert.equal(seen[1].input, big);
 });

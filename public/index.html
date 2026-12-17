@@ -17,10 +17,16 @@
       <span class="stat"><span class="stat-label">Hôm nay</span><b id="st-today">—</b></span>
       <span class="stat"><span class="stat-label">7 ngày</span><b id="st-week">—</b></span>
       <span class="stat"><span class="stat-label">Task đã log</span><b id="st-tasks">—</b></span>
+      <span class="stat" id="st-usage-box"><span class="stat-label">Token app / tổng · 7 ngày</span><b id="st-usage">—</b></span>
     </div>
     <div class="actions">
       <span class="pill" id="boss-pill"><span class="dot"></span><span id="boss-text">Đang kết nối…</span></span>
       <span id="machines" class="machines"></span>
+      <button type="button" id="btn-pilot" class="toggle" aria-pressed="false" hidden title="Tự làm: comment đủ điều kiện (độ chắc high, Kiểm định ok, không thiếu quyền) tự đăng sau 60 phút nếu bạn không bấm Chặn trên thẻ task; code DevHub tự thêm ngay khi thử fix trên store đã đạt (không đụng giỏ/checkout), tự khôi phục nếu lỗi và kiểm lại sau 24 giờ. Tối đa 5 comment và 2 DevHub mỗi ngày. Bấm để tắt/bật cả hai (nút dừng khẩn cấp).">Tự làm: …</button>
+      <button type="button" id="btn-reference" class="toggle" aria-pressed="false" hidden title="Bật: sau khi phân tích task bạn được giao, app tự đăng một comment đánh dấu 'bản tham khảo do AI, không gửi khách' (sau 10 phút, bấm Chặn trên thẻ để dừng). Khi task Resolved, app so với comment cuối của bạn để tính tỉ lệ đúng (mục Độ chính xác ở tab Học). Không đổi status, không log time.">Comment tham khảo: …</button>
+      <button type="button" id="btn-devstore" class="toggle" aria-pressed="false" hidden title="Bật: khi phân tích, Chuyên gia/Kiểm định được THỬ (ghi) trên đúng store dev-bac-dv-store để kiểm chứng hành vi app (nếu dùng version/module X thì…). App kiểm môi trường dev trước; không chạy được thì ghi chưa kiểm. Store khách vẫn chỉ đọc.">Dev store: …</button>
+      <button type="button" id="btn-handoff" class="toggle" aria-pressed="false" hidden title="Bật: ngay sau khi app đăng comment bạn duyệt, log 30–60 phút (ước theo việc đã làm: kiểm store, thử fix, code DevHub…). Không log khi hôm nay bạn đã log cho task đó. Status task app không đổi: bạn tự chuyển.">Sau comment: log time: …</button>
+      <button type="button" id="btn-lessons" class="toggle" aria-pressed="false" hidden title="Bật: bài học rút từ chỗ bạn sửa bản nháp được soát nhanh rồi tự duyệt sau 2 giờ (tối đa 10 bài/ngày), trừ khi bạn bỏ trước. Bài học từ task sai / mở lại vẫn chờ bạn.">Tự duyệt bài học: …</button>
       <button type="button" id="btn-auto" class="toggle" aria-pressed="false" hidden title="Bật: task mới assign cho bạn được phân tích ngay. Tắt: task mới chờ bạn bấm Duyệt.">Tự động phân tích: …</button>
       <button type="button" id="btn-poll">Làm mới BOSS</button>
       <button type="button" id="btn-notify">Bật thông báo</button>
@@ -43,53 +49,42 @@
     </aside>
 
     <section class="center">
-      <div class="panel approvals" id="appr-panel" hidden>
-        <div class="panel-head row">
-          <h2>Hàng đợi duyệt</h2>
-          <p class="muted" id="appr-note"></p>
-        </div>
-        <div id="appr-decide" class="appr-decide" hidden></div>
-        <div id="appr-list" class="appr-list"></div>
-      </div>
-
-      <div class="panel learn" id="learn-panel" hidden>
-        <div class="panel-head row">
-          <h2>Học từ task</h2>
-          <p class="muted" id="learn-note"></p>
-        </div>
-        <div id="learn-body"></div>
-      </div>
 
       <div class="seg tabs" role="tablist" aria-label="Chế độ xem">
-        <button type="button" role="tab" id="tab-office" aria-selected="true" aria-pressed="true" data-view="office">Văn phòng</button>
+        <button type="button" role="tab" id="tab-pool" aria-selected="true" aria-pressed="true" data-view="pool">Task của tôi <span id="n-pool-tab" class="badge" hidden>0</span></button>
+        <button type="button" role="tab" id="tab-office" aria-selected="false" aria-pressed="false" data-view="office" hidden>Văn phòng</button>
         <button type="button" role="tab" id="tab-list" aria-selected="false" aria-pressed="false" data-view="list">Danh sách task</button>
+        <button type="button" role="tab" id="tab-feed" aria-selected="false" aria-pressed="false" data-view="feed">Hoạt động <span id="n-attn-tab" class="badge" hidden>0</span></button>
+        <button type="button" role="tab" id="tab-learn" aria-selected="false" aria-pressed="false" data-view="learn">Bài học <span id="n-lessons-tab" class="badge" hidden>0</span></button>
+        <button type="button" role="tab" id="tab-report" aria-selected="false" aria-pressed="false" data-view="report">Báo cáo</button>
+        <button type="button" role="tab" id="tab-accuracy" aria-selected="false" aria-pressed="false" data-view="accuracy">Độ chính xác <span id="n-acc-tab" class="badge" hidden>0</span></button>
       </div>
 
-      <div class="office-wrap" id="view-office">
-        <canvas id="office" aria-label="Văn phòng: mỗi người là một phiên Claude Code, khách xếp hàng là task BOSS ở trạng thái Todo"></canvas>
-        <div class="office-toolbar" role="toolbar" aria-label="Điều khiển văn phòng">
-          <button type="button" id="oz-fit" title="Vừa khung" aria-label="Vừa khung">
+      <div class="office-wrap" id="view-office" hidden>
+        <canvas id="office" aria-label="Office: each person is a staff member or a Claude Code session; customers in line are BOSS tasks in Todo"></canvas>
+        <div class="office-toolbar" role="toolbar" aria-label="Office controls">
+          <button type="button" id="oz-fit" title="Fit" aria-label="Fit">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9.5 10 3.5l7 6V17H12v-4.5H8V17H3z"/></svg>
           </button>
           <span class="tb-sep"></span>
-          <button type="button" id="oz-out" title="Thu nhỏ" aria-label="Thu nhỏ"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11"/></svg></button>
+          <button type="button" id="oz-out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11"/></svg></button>
           <span class="tb-zoom" id="oz-level">100%</span>
-          <button type="button" id="oz-in" title="Phóng to" aria-label="Phóng to"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11M10 4.5v11"/></svg></button>
+          <button type="button" id="oz-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10h11M10 4.5v11"/></svg></button>
           <span class="tb-sep"></span>
-          <button type="button" id="btn-full" title="Toàn màn hình" aria-label="Toàn màn hình">
+          <button type="button" id="btn-full" title="Full screen" aria-label="Full screen">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 8V3.5H8M12 3.5h4.5V8M16.5 12v4.5H12M8 16.5H3.5V12"/></svg>
           </button>
-          <button type="button" id="oz-shot" title="Chụp ảnh văn phòng" aria-label="Chụp ảnh văn phòng">
+          <button type="button" id="oz-shot" title="Save a picture of the office" aria-label="Save a picture of the office">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6.5h3l1.5-2h5l1.5 2h3v9.5H3z"/><circle cx="10" cy="11" r="3"/></svg>
           </button>
         </div>
         <div class="office-legend">
-          <span><i class="lg working"></i>Đang làm</span>
-          <span><i class="lg waiting"></i>Chờ duyệt</span>
-          <span><i class="lg idle"></i>Phòng nghỉ = xong lượt, chờ bạn</span>
-          <span><i class="lg queue"></i>Khách xếp hàng = task Todo</span>
-          <span><i class="lg working"></i>Nhân viên ngồi bàn riêng · hồ sơ vàng = task (bay sang vai kế tiếp, lên bàn giám đốc khi chờ bạn duyệt)</span>
-          <span class="hint-drag">Kéo để di chuyển · cuộn để phóng to</span>
+          <span><i class="lg working"></i>Working</span>
+          <span><i class="lg waiting"></i>Waiting for you</span>
+          <span><i class="lg idle"></i>Break room = turn done, waiting for you</span>
+          <span><i class="lg queue"></i>Customers in line = Todo tasks</span>
+          <span><i class="lg working"></i>Staff at their own desks · yellow folder = a task (flies to the next role, to the director's desk when it waits for you)</span>
+          <span class="hint-drag">Drag to move · scroll to zoom</span>
         </div>
         <div class="popover" id="popover" hidden></div>
       </div>
@@ -115,18 +110,76 @@
       </div>
       </div>
 
-      <div class="panel mine" id="assigned-panel">
-        <div class="panel-head row">
-          <h2>Giao cho tôi</h2>
-          <p class="muted" id="assigned-note"></p>
+      <div id="view-learn" hidden>
+        <div class="panel learn" id="playbooks-panel">
+          <div class="panel-head row">
+            <h2>Quy trình theo loại lỗi</h2>
+            <p class="muted" id="playbooks-note"></p>
+          </div>
+          <div id="playbooks-body"></div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Task</th><th>Tiêu đề</th><th>App</th><th>Trạng thái</th><th>Hạn</th><th></th></tr></thead>
-            <tbody id="assigned-rows"></tbody>
-          </table>
+        <div class="panel learn" id="learn-panel">
+          <div class="panel-head row">
+            <h2>Học từ task</h2>
+            <p class="muted" id="learn-note"></p>
+          </div>
+          <div id="learn-body"></div>
         </div>
       </div>
+
+      <div id="view-accuracy" hidden>
+        <div class="panel learn" id="accuracy-panel">
+          <div class="panel-head row">
+            <h2>Độ chính xác của app</h2>
+            <p class="muted" id="accuracy-note"></p>
+          </div>
+          <div id="accuracy-body"></div>
+        </div>
+      </div>
+
+      <div id="view-report" hidden>
+        <div class="panel learn" id="report-panel">
+          <div class="panel-head row">
+            <h2>Báo cáo cuối ngày</h2>
+            <select id="report-day" aria-label="Chọn ngày"></select>
+            <p class="muted" id="report-note"></p>
+          </div>
+          <div id="report-body"></div>
+        </div>
+      </div>
+
+      <div id="view-pool">
+        <div class="panel pool">
+          <div class="panel-head row">
+            <h2>Task của tôi</h2>
+            <p class="muted" id="pool-note"></p>
+          </div>
+          <div class="pool-stats" id="pool-stats"></div>
+          <div class="pool-tools">
+            <select id="pool-app" aria-label="Lọc theo app"><option value="">Mọi app</option><option>Solution</option><option>Quote</option><option>Lock</option><option>Khác</option></select>
+            <input type="search" id="pool-q" placeholder="Tìm mã task, tiêu đề…" aria-label="Tìm trong task của tôi">
+          </div>
+          <div class="table-wrap pool-wrap">
+            <table>
+              <thead><tr><th>Task</th><th>Tiêu đề</th><th>App</th><th>Tình trạng</th><th>Cần bạn / đang ở đâu</th></tr></thead>
+              <tbody id="pool-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <aside class="panel feed" id="view-feed" hidden>
+        <div class="panel-head">
+          <h2>Hoạt động</h2>
+          <div class="seg small" role="group" aria-label="Lọc hoạt động" id="feed-filter">
+            <button type="button" data-feed="all" aria-pressed="true">Tất cả</button>
+            <button type="button" data-feed="attention" aria-pressed="false">Cần chú ý <span id="n-attn" class="badge" hidden>0</span></button>
+            <button type="button" data-feed="claude" aria-pressed="false">Claude</button>
+            <button type="button" data-feed="boss" aria-pressed="false">BOSS</button>
+          </div>
+        </div>
+        <ol id="feed-list" class="feed-list"></ol>
+      </aside>
 
       <div class="panel mine">
         <div class="panel-head row">
@@ -143,28 +196,14 @@
     </section>
 
     <div class="side">
-    <aside class="panel feed">
-      <div class="panel-head">
-        <h2>Hoạt động</h2>
-        <div class="seg small" role="group" aria-label="Lọc hoạt động" id="feed-filter">
-          <button type="button" data-feed="all" aria-pressed="true">Tất cả</button>
-          <button type="button" data-feed="attention" aria-pressed="false">Cần chú ý <span id="n-attn" class="badge" hidden>0</span></button>
-          <button type="button" data-feed="claude" aria-pressed="false">Claude</button>
-          <button type="button" data-feed="boss" aria-pressed="false">BOSS</button>
-        </div>
-      </div>
-      <ol id="feed-list" class="feed-list"></ol>
-    </aside>
-
     <aside class="panel team" id="team-panel">
       <div class="panel-head row">
-        <h2>Phòng ban</h2>
+        <h2>Đang chạy</h2>
         <p class="muted" id="team-note"></p>
       </div>
-      <h3 class="team-sub">Chờ bạn cấp quyền / quyết <span id="n-ask" class="badge" hidden>0</span></h3>
+      <div id="team-log" class="team-run"></div>
+      <h3 class="team-sub">Chờ bạn <span id="n-ask" class="badge" hidden>0</span></h3>
       <div id="team-ask" class="team-ask"></div>
-      <h3 class="team-sub">Nhân viên</h3>
-      <ul id="team-staff" class="team-staff"></ul>
     </aside>
     </div>
   </main>

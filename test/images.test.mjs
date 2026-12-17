@@ -40,15 +40,16 @@ test('fetchTaskImages saves images, reports failures, and the note lists files',
 test('analysis runs in auto mode like the CLI; writes needing approval stay denied', () => {
   const a = PROFILES.analyze;
   assert.equal(a.mode, 'auto');
-  for (const t of ['mcp__claude_ai_BOSS-SBC__add_task_comment', 'mcp__claude_ai_BOSS-SBC__devhub_write', 'mcp__claude_ai_BOSS-SBC__update_task', 'Edit', 'Bash(git -C * push:*)'])
+  for (const t of ['mcp__boss__add_task_comment', 'mcp__boss__devhub_write', 'mcp__boss__update_task', 'mcp__claude_ai_BOSS-SBC', 'Edit', 'Bash(git -C * push:*)'])
     assert.ok(a.denied.includes(t), t);
-  assert.ok(a.allowed.includes('mcp__claude_ai_BOSS-SBC__devhub_read'));
+  assert.ok(a.allowed.includes('mcp__boss__devhub_read'));
   assert.ok(!a.denied.some((t) => /evaluate_script|__click/.test(t)));
-  for (const p of ['devhub', 'status', 'comment', 'lesson']) assert.equal(PROFILES[p].mode, undefined);
+  for (const p of ['devhub', 'lesson']) assert.equal(PROFILES[p].mode, undefined);
+  for (const p of ['status', 'comment', 'assign']) assert.equal(PROFILES[p], undefined, `${p}: no Claude fallback, the token does it`);
 });
 
 test('denialsOf shortens refused tool calls', () => {
-  assert.deepEqual(denialsOf({ permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'cd x && curl y' } }, { tool_name: 'mcp__claude_ai_BOSS-SBC__devhub_read', tool_input: { method: 'history' } }] }),
+  assert.deepEqual(denialsOf({ permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'cd x && curl y' } }, { tool_name: 'mcp__boss__devhub_read', tool_input: { method: 'history' } }] }),
     [{ tool: 'Bash', input: 'cd x && curl y' }, { tool: 'boss:devhub_read', input: '{"method":"history"}' }]);
   assert.deepEqual(denialsOf({}), []);
 });

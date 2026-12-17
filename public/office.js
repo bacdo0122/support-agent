@@ -1,7 +1,9 @@
 // Isometric office: a daylight cut-away building in a small city (see city.js).
 // Claude sessions are people at desks; open BOSS tasks are customers queuing outside each app room.
 
+
 import { createCity } from './city.js';
+import { en } from './office-en.js'; // the office is drawn in English
 
 const TW = 64; // tile width in world px
 const TH = 32;
@@ -13,7 +15,7 @@ const APP = {
   Solution: { name: 'B2B Solution', color: '#4d8fe8' },
   Quote: { name: 'B2B Quote', color: '#a46be0' },
   Lock: { name: 'B2B Lock', color: '#2fa89a' },
-  Chung: { name: 'Phòng chung', color: '#e0a43a' },
+  Chung: { name: 'Common Room', color: '#e0a43a' },
 };
 const STATUS = { working: '#35b37a', waiting: '#f0a92e', idle: '#9aa3b2' };
 const SKIN = ['#f3cfae', '#e8b993', '#d39a72', '#a8704c', '#7c4f33'];
@@ -29,18 +31,26 @@ const ROOMS = [
 const DESK_W = 1.3;
 const DESK_D = 0.62;
 
-const DESKS = { Solution: [], Quote: [], Lock: [], Chung: [] };
+// Offices: the three app rooms at the front; in the middle the lounge, the library (Thủ thư), the shared room
+// (Claude sessions of no app) and the reception by the entrance (Lễ tân); at the back the records room
+// (Thư ký hồ sơ), the review room (Kiểm định), the editors' room (Biên tập) and the director (you).
+const DESKS = {
+  Solution: [], Quote: [], Lock: [],
+  Chung: [{ x: 12.6, y: 10.6 }, { x: 14.8, y: 10.6 }, { x: 12.6, y: 13.0 }, { x: 14.8, y: 13.0 }],
+  Library: [{ x: 9.0, y: 12.3 }],
+  Reception: [{ x: 17.6, y: 10.9 }],
+  Records: [{ x: 1.4, y: 17.2 }],
+  Review: [{ x: 5.3, y: 17.2 }],
+  Editor: [{ x: 9.3, y: 17.2 }],
+};
 for (const r of ROOMS) for (const dy of [2.1, 4.8]) for (const dx of [0.6, 2.85, 5.1]) DESKS[r.app].push({ x: r.x0 + dx, y: dy });
-for (const dy of [11.0, 13.4]) for (const dx of [12.6, 15.0, 17.4]) DESKS.Chung.push({ x: dx, y: dy });
 // the person sits behind the right half of the desk; the monitor stands on the left half so it never hides them
 const seatOf = (d) => ({ x: d.x + 0.98, y: d.y - 0.3 });
-const CANTEEN_TABLES = [];
-for (const ty of [16.9, 19.4]) for (const tx of [2.4, 5.4, 8.4]) CANTEEN_TABLES.push({ x: tx, y: ty });
-// where idle sessions go: the sofa, the canteen tables, then standing in the lounge
+// where idle sessions go: the sofa, then standing in the lounge
 const LOUNGE_SPOTS = [
   { x: 1.95, y: 11.0, sit: true }, { x: 3.05, y: 11.0, sit: true }, { x: 4.15, y: 11.0, sit: true },
-  ...CANTEEN_TABLES.map((t) => ({ x: t.x + 0.55, y: t.y - 0.3, sit: true })),
   { x: 6.1, y: 11.4 }, { x: 7.2, y: 11.9 }, { x: 6.2, y: 12.9 }, { x: 7.3, y: 13.6 }, { x: 4.9, y: 13.9 }, { x: 2.6, y: 14.1 },
+  { x: 1.6, y: 13.2 }, { x: 5.6, y: 12.5 }, { x: 3.6, y: 14.3 },
 ];
 const DIRECTOR = { x: 17.6, y: 16.8 }; // you: the director, behind the big desk
 
@@ -88,11 +98,11 @@ export function roomForSession(s, tasks) {
 
 // Icon kind from the session's last action (wording from lib/sessions.mjs describeTool).
 function actionIcon(text = '') {
-  if (/^Chạy lệnh/.test(text)) return 'term';
-  if (/^Đọc/.test(text)) return 'doc';
-  if (/^Sửa/.test(text)) return 'edit';
-  if (/^Tìm/.test(text)) return 'search';
-  if (/^Gọi trợ lý/.test(text)) return 'agent';
+  if (/^(Chạy lệnh|Run:)/.test(text)) return 'term';
+  if (/^(Đọc|Read )/.test(text)) return 'doc';
+  if (/^(Sửa|Edit )/.test(text)) return 'edit';
+  if (/^(Tìm|Search:)/.test(text)) return 'search';
+  if (/^(Gọi trợ lý|Subagent)/.test(text)) return 'agent';
   if (/web/.test(text)) return 'web';
   return 'spark';
 }
@@ -126,9 +136,9 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
   let last = performance.now();
   let lastPaint = 0;
 
-  // focus area: the building with its sidewalk and a strip of road
+  // focus area: the building and its sidewalk, so the office fills the view (zoom out or drag to see the city)
   const focus = (() => {
-    const pts = [iso(-4.5, -4.5, WALL_H + 30), iso(25.5, -4.5), iso(-4.5, 25.5), iso(25.5, 25.5)];
+    const pts = [iso(-1.2, -1.2, WALL_H + 12), iso(23.4, -1.2), iso(-1.2, 22.6), iso(23.4, 22.6)];
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
     return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
@@ -150,7 +160,7 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
     const rect = wrap.getBoundingClientRect();
     const w = Math.max(280, rect.width);
     const legend = wrap.querySelector('.office-legend')?.offsetHeight ?? 0;
-    const h = document.fullscreenElement === wrap ? rect.height - legend : Math.max(300, Math.min(w * 0.66, 680));
+    const h = document.fullscreenElement === wrap ? rect.height - legend : Math.max(320, Math.min(w * 0.62, window.innerHeight - 150, 980));
     const dpr = window.devicePixelRatio || 1;
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
@@ -361,37 +371,6 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
     reduceMotion,
   });
 
-  function canteenTable(tx, ty) {
-    shadows.push({ x: tx, y: ty, w: 1.1, d: 1.0, h: 16 });
-    add(statics, tx + 0.35 + 0.2 + ty - 0.55 + 0.17, () => box(tx + 0.35, ty - 0.55, 0.4, 0.35, 10, '#e07a5f', { top: '#ee8f73' }));
-    add(statics, tx + 0.35 + 0.2 + ty + 1.15 + 0.17, () => box(tx + 0.35, ty + 1.15, 0.4, 0.35, 10, '#e07a5f', { top: '#ee8f73' }));
-    add(statics, tx + 0.55 + ty + 0.5, () => {
-      box(tx + 0.5, ty + 0.45, 0.1, 0.1, 14, '#9aa1ab', { edge: false });
-      box(tx, ty, 1.1, 1.0, 3, '#f4f1ea', { z: 14, top: '#ffffff' });
-      for (const [px, py, col] of [[0.3, 0.25, '#f2cc8f'], [0.75, 0.7, '#e9c46a']]) {
-        const c = iso(tx + px, ty + py, 17.5);
-        g.fillStyle = '#ffffff';
-        g.beginPath();
-        g.ellipse(c.x, c.y, 7, 3.5, 0, 0, Math.PI * 2);
-        g.fill();
-        g.fillStyle = col;
-        g.beginPath();
-        g.ellipse(c.x, c.y, 4, 2, 0, 0, Math.PI * 2);
-        g.fill();
-      }
-    });
-  }
-
-  function menuBoard() {
-    poly([iso(0.01, 16, 70), iso(0.01, 19.6, 70), iso(0.01, 19.6, 44), iso(0.01, 16, 44)], '#2f4f3e', '#7a5a3c', 3);
-    g.strokeStyle = '#f1e6c8';
-    g.lineWidth = 1.5;
-    for (let i = 0; i < 4; i++) {
-      line(iso(0.012, 16.4, 64 - i * 5.5), iso(0.012, 18.0 + (i % 2) * 0.5, 64 - i * 5.5));
-      line(iso(0.012, 18.9, 64 - i * 5.5), iso(0.012, 19.2, 64 - i * 5.5));
-    }
-  }
-
   function buildScene() {
     // app rooms
     for (const r of ROOMS) {
@@ -429,37 +408,63 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
     plant(4.6, 14.5);
     addBox(8.3, 9.7, 0.3, 4.9, 38, '#8a6a4c', { after: (x, y, w, d, i) => shelfBooks('x', x, y, w, d, 38, 'div' + i) });
 
-    // shared room
+    const glassWall = { alpha: 0.45, shadow: false };
+    // middle band, behind the lounge: library | shared room | reception, open to the corridor
+    addBox(12.14, 9.5, 0.12, 5.4, 34, '#b9d6e8', glassWall);
+    addBox(16.4, 9.5, 0.12, 5.4, 34, '#b9d6e8', glassWall);
+
+    // library (Thủ thư): shelves along two sides, a reading table
+    addBox(8.75, 14.45, 3.25, 0.4, 50, '#8a6a4c', { after: (x, y, w, d, i) => shelfBooks('y', x, y, w, d, 50, 'lib' + i) });
+    addBox(11.6, 9.6, 0.4, 3.9, 46, '#8a6a4c', { after: (x, y, w, d, i) => shelfBooks('x', x, y, w, d, 46, 'libs' + i) });
+    for (const d of DESKS.Library) desk(d);
+    addBox(9.0, 9.9, 1.4, 0.8, 14, '#b88a5c', { noSplit: true, top: '#c99a6a' });
+    add(statics, 9.5 + 10.2 + 0.1, () => {
+      box(9.25, 10.05, 0.32, 0.22, 4, '#d9534f', { z: 14 });
+      box(9.75, 10.2, 0.3, 0.22, 3, '#4d8fe8', { z: 14 });
+    });
+
+    // shared room: desks for Claude sessions that belong to no app
     for (const d of DESKS.Chung) desk(d);
-    addBox(9.4, 10.6, 2.4, 1.2, 15, '#f4f1ea', { top: '#ffffff' });
-    for (const cx of [9.7, 10.6, 11.5]) {
-      chair(cx, 10.05);
-      chair(cx, 11.9);
-    }
+    plant(16.0, 14.4, 0.9);
+
+    // reception (Lễ tân) by the entrance: front counter facing the corridor, waiting sofa
+    for (const d of DESKS.Reception) desk(d);
+    addBox(17.2, 9.75, 2.9, 0.45, 24, '#c98f4f', { noSplit: true, top: '#f4f1ea' });
+    addBox(17.3, 13.55, 2.2, 0.55, 12, '#5d6fa8', { noSplit: true, top: '#7d90cb' });
+    addBox(17.3, 14.1, 2.2, 0.22, 22, '#53639a', { noSplit: true });
     plant(20.5, 9.8);
     plant(20.5, 14.4, 1.1);
-    plant(11.6, 14.4);
 
-    // glass partition between the front rooms and the canteen / director's office, with two doors
-    const glassWall = { alpha: 0.45, shadow: false };
-    addBox(0.1, 14.94, 5.0, 0.12, 34, '#b9d6e8', glassWall);
-    addBox(6.7, 14.94, 8.2, 0.12, 34, '#b9d6e8', glassWall);
+    // back band: records | review | editors | director, glass walls with a door each
+    addBox(0.1, 14.94, 2.4, 0.12, 34, '#b9d6e8', glassWall);
+    addBox(3.4, 14.94, 2.3, 0.12, 34, '#b9d6e8', glassWall);
+    addBox(6.6, 14.94, 3.0, 0.12, 34, '#b9d6e8', glassWall);
+    addBox(10.5, 14.94, 4.4, 0.12, 34, '#b9d6e8', glassWall);
     addBox(16.3, 14.94, 4.55, 0.12, 34, '#b9d6e8', glassWall);
+    addBox(4.0, 15.06, 0.12, 5.85, 34, '#b9d6e8', glassWall);
+    addBox(8.05, 15.06, 0.12, 5.85, 34, '#b9d6e8', glassWall);
     addBox(12.14, 15.06, 0.12, 5.85, 34, '#b9d6e8', glassWall);
 
-    // canteen: serving counter and menu on the wall, vending machines, tables with stools
-    addBox(0.02, 15.7, 0.75, 4.6, 30, '#e9e4da', { wall: true, top: '#d8d2c4' });
-    wallPieces.push({
-      d: -1,
-      fn: () => {
-        const food = ['#e07a5f', '#f2cc8f', '#81b29a', '#e9c46a', '#d62828', '#90be6d'];
-        food.forEach((c, i) => box(0.15, 15.9 + i * 0.72, 0.45, 0.5, 4, c, { z: 30, edge: false }));
-        menuBoard();
-      },
-    });
-    addBox(9.9, 15.35, 0.75, 0.55, 62, '#2f80d9', { noSplit: true });
-    addBox(10.9, 15.35, 0.75, 0.55, 62, '#d62828', { noSplit: true });
-    for (const t of CANTEEN_TABLES) canteenTable(t.x, t.y);
+    // records room (Thư ký hồ sơ): filing cabinets on the wall, archive boxes
+    addBox(0.05, 15.4, 0.62, 5.2, 40, '#9aa3ae', { wall: true, top: '#c4cad3', after: (x, y, w, d, i) => {
+      for (let k = 1; k < 4; k++) poly([iso(x + w, y + 0.06, k * 10), iso(x + w, y + d - 0.06, k * 10), iso(x + w, y + d - 0.06, k * 10 - 1.2), iso(x + w, y + 0.06, k * 10 - 1.2)], '#7d8792');
+    } });
+    for (const d of DESKS.Records) desk(d);
+    addBox(2.7, 19.3, 0.75, 0.6, 12, '#c9a36b', { noSplit: true, top: '#d8b47c' });
+    addBox(2.8, 19.35, 0.55, 0.5, 9, '#d8b47c', { noSplit: true, z: 12, top: '#e4c391' });
+    plant(3.6, 15.5, 0.8);
+
+    // review room (Kiểm định): code books, a small table for checking
+    addBox(7.5, 15.4, 0.42, 3.4, 46, '#6b4a32', { after: (x, y, w, d, i) => shelfBooks('x', x, y, w, d, 46, 'rev' + i) });
+    for (const d of DESKS.Review) desk(d);
+    addBox(5.4, 19.2, 0.9, 0.9, 14, '#f4f1ea', { noSplit: true, top: '#ffffff' });
+    plant(4.5, 20.3);
+
+    // editors' room (Biên tập): printer, paper, plants
+    for (const d of DESKS.Editor) desk(d);
+    addBox(11.1, 15.45, 0.75, 0.55, 16, '#8a8f99', { noSplit: true });
+    add(statics, 11.45 + 15.7 + 0.2, () => box(11.15, 15.5, 0.65, 0.45, 8, '#e6e8ec', { z: 16, top: '#f7f8fa' }));
+    addBox(8.5, 19.6, 0.7, 0.5, 10, '#f4f1ea', { noSplit: true, top: '#ffffff' });
     plant(11.6, 20.4, 1.1);
 
     // director's office: bookshelf, trophy cabinet, big desk, guest chairs, sofa corner
@@ -532,10 +537,19 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
       poly(quad(x, y, Math.min(8.5, x + 0.85), Math.min(15, y + 0.85)), (i + j) % 2 ? '#efe8da' : '#dccfb6');
     }
     plank(8.5, 9.2, BW, 15, '#d2b48b', '#cbad83');
-    for (let i = 0; i < 15; i++) for (let j = 0; j < 7; j++) {
+    // back rooms: grey tiles (records), blue carpet (review), warm carpet (editors)
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 7; j++) {
       const x = i * 0.85;
       const y = 15 + j * 0.85;
-      poly(quad(x, y, Math.min(12.2, x + 0.85), Math.min(BH, y + 0.85)), (i + j) % 2 ? '#e8f1ef' : '#cfe3df');
+      poly(quad(x, y, Math.min(4.05, x + 0.85), Math.min(BH, y + 0.85)), (i + j) % 2 ? '#e4e7eb' : '#d3d8de');
+    }
+    poly(quad(4.05, 15, 8.1, BH), '#c7d3e6');
+    poly(quad(8.1, 15, 12.2, BH), '#e6d5c3');
+    // reception: light stone
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 7; j++) {
+      const x = 16.45 + i * 0.75;
+      const y = 9.2 + j * 0.85;
+      poly(quad(x, y, Math.min(BW, x + 0.75), Math.min(15, y + 0.85)), (i + j) % 2 ? '#efe9df' : '#e5ddcf');
     }
     plank(12.2, 15, BW, BH, '#a0714d', '#986a47');
     poly(quad(20.2, 7.4, 21, 8.8), '#7c6a58');
@@ -546,7 +560,11 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
     }
     poly(quad(1.1, 10.1, 5.2, 13.8), '#c96f52');
     poly(quad(1.3, 10.3, 5.0, 13.6), null, '#e3a184', 2);
-    poly(quad(12.3, 10.3, 19.2, 14.4), '#c9d3df');
+    poly(quad(12.4, 10.2, 16.2, 14.3), '#c9d3df');
+    poly(quad(8.8, 11.6, 11.3, 14.1), '#6f8f74');
+    poly(quad(8.95, 11.75, 11.15, 13.95), null, '#9cbf9f', 2);
+    poly(quad(4.4, 16.4, 7.3, 19.9), '#a9bbd6');
+    poly(quad(8.5, 16.4, 11.7, 19.9), '#d6bfa6');
     poly(quad(13.3, 16.2, 20.2, 20.4), '#7a2e3a');
     poly(quad(13.5, 16.4, 20.0, 20.2), null, '#d4a84b', 2);
 
@@ -577,7 +595,7 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
     // windows on the back walls, leaving room for shelves and whiteboards
     for (const r of ROOMS) glass([iso(r.x0 + 3.1, 0, 72), iso(r.x0 + 6.4, 0, 72), iso(r.x0 + 6.4, 0, 64), iso(r.x0 + 3.1, 0, 64)]);
     for (let y = 1; y < BH - 1; y += 2.6) {
-      if ((y > 8.8 && y < 14.2) || (y > 14.6 && y < 20.4)) continue; // kitchen and canteen counter
+      if ((y > 8.8 && y < 14.2) || (y > 14.6 && y < 20.4)) continue; // kitchen and filing cabinets
       glass([iso(0, y, 66), iso(0, y + 1.8, 66), iso(0, y + 1.8, 22), iso(0, y, 22)]);
     }
     for (const p of wallPieces) p.fn();
@@ -852,6 +870,7 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
       });
     }
 
+
     if (!reduceMotion) city.addMoving(list, t);
 
     // customers queuing outside each app room: its Todo tasks, urgent first
@@ -882,14 +901,15 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
       labels.push({
         kind: 'queue',
         p: toScreen(iso(c + 1.6, 8.9)),
-        text: q.length ? `${q.length} task Todo${urgent.length ? ` · ${urgent.length} urgent` : ''}` : 'Không có task Todo',
+        text: q.length ? `${q.length} Todo task${q.length > 1 ? 's' : ''}${urgent.length ? ` · ${urgent.length} urgent` : ''}` : 'No Todo tasks',
         color: urgent.length ? '#ff8a80' : '#e7e9ee',
       });
     }
-    labels.push({ kind: 'note', p: toScreen(iso(4.2, 14.4)), text: 'Phòng nghỉ', color: '#e7e9ee' });
-    labels.push({ kind: 'note', p: toScreen(iso(15.5, 14.6)), text: sessions.some((x) => x.staff) ? 'Sảnh nghiệp vụ' : 'Phòng chung', color: APP.Chung.color });
-    labels.push({ kind: 'note', p: toScreen(iso(6, 20.6)), text: 'Căn tin', color: '#e7e9ee' });
-    labels.push({ kind: 'note', p: toScreen(iso(14.6, 20.6)), text: 'Phòng giám đốc', color: '#d4a84b' });
+    for (const [x, y, text] of [[4.2, 14.4, 'Break Room'], [10.4, 14.3, 'Library'], [14.3, 14.6, 'Common Room'], [18.7, 14.7, 'Reception'],
+      [2.0, 20.6, 'Records'], [6.0, 20.6, 'Review'], [10.1, 20.6, 'Editorial']]) {
+      labels.push({ kind: 'note', p: toScreen(iso(x, y)), text, color: '#e7e9ee' });
+    }
+    labels.push({ kind: 'note', p: toScreen(iso(14.6, 20.6)), text: "Director's Office", color: '#d4a84b' });
 
     // the director (you): shows how many sessions wait for your approval
     const waitingCount = sessions.filter((s) => s.status === 'waiting' && !s.staff).length + approvals;
@@ -1159,18 +1179,19 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
   function sessionLabel(l) {
     const s = l.s;
     const color = STATUS[s.status] ?? STATUS.idle;
-    const name = s.machine ? `${s.project} · ${s.machine}` : s.project;
-    const helpers = s.subagents > 0 ? `${s.subagents} trợ lý` : '';
+    const name = en(s.machine ? `${s.project} · ${s.machine}` : s.project);
+    const helpers = s.subagents > 0 ? `${s.subagents} helper${s.subagents > 1 ? 's' : ''}` : '';
     const nameW = measure(name, F.name) + 30 + (helpers ? measure(helpers, F.small) + 10 : 0);
     const tagH = 24;
     let card = null;
     const say = s.say && Date.now() < s.say.until ? s.say.text : null;
     if (say) {
-      const str = fitText(say, F.act, 240);
+      const str = fitText(en(say), F.act, 240);
       card = { str, w: measure(str, F.act) + 46, h: 34, say: true, kind: 'chat' };
     } else if (l.action) {
       const waiting = s.status === 'waiting';
-      const raw = waiting ? `Chờ duyệt: ${s.waitingFor || 'cần bạn cho phép'}` : s.lastAction || s.prompt || 'Đang làm';
+      // tool actions and states are translated; a task title (prompt) is shown as it is
+      const raw = waiting ? `Waiting: ${en(s.waitingFor) || 'needs your permission'}` : (s.lastAction ? en(s.lastAction) : s.prompt) || 'Working';
       const str = fitText(raw, F.act, 210);
       card = { str, w: measure(str, F.act) + 46, h: 34, waiting, kind: waiting ? 'warn' : actionIcon(raw) };
     }
@@ -1225,8 +1246,8 @@ export function createOffice(canvas, { onSelect, onView } = {}) {
   }
 
   function directorLabel(l) {
-    const name = 'Giám đốc · bạn';
-    const msg = l.waiting ? `${l.waiting} việc chờ bạn duyệt` : 'Mọi việc ổn';
+    const name = 'Director · you';
+    const msg = l.waiting ? `${l.waiting} waiting for your approval` : 'All good';
     const nameW = measure(name, F.name) + 30;
     const msgW = measure(msg, F.small) + 20;
     const total = 24 + 4 + 22;
